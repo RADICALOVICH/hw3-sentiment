@@ -1,8 +1,11 @@
 package ru.mephi.hw3;
 
+import static java.time.temporal.ChronoUnit.MICROS;
+
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.Timer;
+import java.time.Duration;
 import java.util.EnumMap;
 import java.util.Map;
 import org.springframework.beans.factory.annotation.Value;
@@ -28,6 +31,11 @@ public class SentimentController {
         inference = Timer.builder("sentiment.inference")
                 .description("Time spent in the classifier")
                 .publishPercentileHistogram()
+                .serviceLevelObjectives(
+                        Duration.of(10, MICROS), Duration.of(25, MICROS),
+                        Duration.of(50, MICROS), Duration.of(100, MICROS),
+                        Duration.of(200, MICROS), Duration.of(300, MICROS),
+                        Duration.of(500, MICROS), Duration.of(750, MICROS))
                 .register(registry);
         for (SentimentModel.Label label : SentimentModel.Label.values()) {
             predictions.put(label, registry.counter("sentiment.predictions", "label", label.value()));

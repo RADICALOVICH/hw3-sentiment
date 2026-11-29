@@ -3,6 +3,7 @@ import argparse
 from collections import Counter
 import json
 from pathlib import Path
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -10,7 +11,11 @@ import urllib.request
 parser = argparse.ArgumentParser(description="Check the local sentiment API, Ingress, and Prometheus.")
 parser.add_argument("--ingress-port", type=int, required=True)
 parser.add_argument("--prometheus-port", type=int, required=True)
+parser.add_argument("--prometheus-timeout", type=int, default=120,
+                    help="maximum wait for Prometheus targets and metrics, in seconds")
 args = parser.parse_args()
+if args.prometheus_timeout <= 0:
+    parser.error("--prometheus-timeout must be positive")
 base = f"http://127.0.0.1:{args.ingress_port}"
 prometheus = f"http://127.0.0.1:{args.prometheus_port}"
 
@@ -84,26 +89,59 @@ for pod, count in sorted(hits.items()):
     print(f"  {count:2}  {pod}")
 check(len(hits) >= 3, "fewer than 3 replicas answered")
 
-with urllib.request.urlopen(f"{prometheus}/api/v1/targets", timeout=8) as response:
-    targets = json.load(response)["data"]["activeTargets"]
-targets = [
-    item for item in targets
-    if item["scrapePool"].startswith("podMonitor/hw3/sentiment/")
-]
-print(f"Prometheus: {sum(item['health'] == 'up' for item in targets)}/{len(targets)} application targets UP")
-check(len(targets) >= 3 and all(item["health"] == "up" for item in targets),
-      "wait for Prometheus discovery and scrapes")
-for item in sorted(targets, key=lambda target: target["labels"]["pod"]):
-    print(f"  {item['health']}  {item['labels']['pod']}  {item['scrapeUrl']}")
+def prometheus_data(endpoint, deadline):
+    timeout = min(8, deadline - time.monotonic())
+    if timeout <= 0:
+        raise TimeoutError("Prometheus check reached its deadline")
+    with urllib.request.urlopen(f"{prometheus}/api/v1/{endpoint}", timeout=timeout) as response:
+        return json.load(response)["data"]
 
-for name, query in [
-    ("Request counter", 'sum(http_server_requests_seconds_count{namespace="hw3",uri="/api/sentiment"})'),
-    ("Inference histogram", 'count(sentiment_inference_seconds_bucket{namespace="hw3"})'),
-    ("Ready replicas", 'kube_deployment_status_replicas_ready{namespace="hw3",deployment="sentiment"}'),
-    ("HPA desired replicas", 'kube_horizontalpodautoscaler_status_desired_replicas{namespace="hw3",horizontalpodautoscaler="sentiment"}'),
-]:
-    parameters = urllib.parse.urlencode({"query": query})
-    with urllib.request.urlopen(f"{prometheus}/api/v1/query?{parameters}", timeout=8) as response:
-        series = json.load(response)["data"]["result"]
-    check(len(series) == 1 and float(series[0]["value"][1]) > 0, f"Prometheus missing {name}")
-    print(f"{name}: {series[0]['value'][1]}")
+
+def check_prometheus(deadline):
+    targets = [
+        item for item in prometheus_data("targets", deadline)["activeTargets"]
+        if item["scrapePool"].startswith("podMonitor/hw3/sentiment/")
+    ]
+    up = sum(item["health"] == "up" for item in targets)
+    target_status = f"{up}/{len(targets)} application targets UP"
+    if up < 3 or up != len(targets):
+        return target_status
+
+    values = {}
+    for name, query in [
+        ("Request counter", 'sum(http_server_requests_seconds_count{namespace="hw3",uri="/api/sentiment"})'),
+        ("Inference histogram", 'count(sentiment_inference_seconds_bucket{namespace="hw3"})'),
+        ("Ready replicas", 'kube_deployment_status_replicas_ready{namespace="hw3",deployment="sentiment"}'),
+        ("HPA desired replicas", 'kube_horizontalpodautoscaler_status_desired_replicas{namespace="hw3",horizontalpodautoscaler="sentiment"}'),
+    ]:
+        parameters = urllib.parse.urlencode({"query": query})
+        series = prometheus_data(f"query?{parameters}", deadline)["result"]
+        if len(series) != 1 or not (float(series[0]["value"][1]) > 0):
+            return f"missing {name}"
+        values[name] = series[0]["value"][1]
+
+    print(f"Prometheus: {target_status}")
+    for item in sorted(targets, key=lambda target: target["labels"]["pod"]):
+        print(f"  {item['health']}  {item['labels']['pod']}  {item['scrapeUrl']}")
+    for name, value in values.items():
+        print(f"{name}: {value}")
+    return None
+
+
+deadline = time.monotonic() + args.prometheus_timeout
+pending = "no metrics response"
+while time.monotonic() < deadline:
+    try:
+        pending = check_prometheus(deadline)
+    except urllib.error.HTTPError as error:
+        check(error.code >= 500, f"Prometheus request failed ({error})")
+        pending = str(error)
+    except OSError as error:
+        pending = str(error)
+    if pending is None:
+        break
+    remaining = deadline - time.monotonic()
+    if remaining > 0:
+        print(f"Waiting for Prometheus ({pending})", flush=True)
+        time.sleep(min(3, remaining))
+check(pending is None, f"Prometheus not ready after {args.prometheus_timeout}s ({pending})")
