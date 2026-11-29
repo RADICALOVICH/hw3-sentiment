@@ -1,0 +1,16 @@
+ingressClass:
+  enabled: true
+  isDefaultClass: false
+service:
+  type: ClusterIP
+ingressRoute:
+  dashboard:
+    enabled: false
+providers:
+  kubernetesCRD:
+    enabled: false
+  kubernetesIngress:
+    enabled: true
+    ingressClass: traefik
+    publishedService:
+      enabled: false

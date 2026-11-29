@@ -1,0 +1,16 @@
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: sentiment
+  namespace: hw3
+  labels:
+    release: hw3-monitoring
+spec:
+  selector:
+    matchLabels:
+      app: sentiment
+  podMetricsEndpoints:
+    - port: metrics
+      path: /actuator/prometheus
+      interval: 5s
+      scrapeTimeout: 4s

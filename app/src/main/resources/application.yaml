@@ -1,0 +1,21 @@
+spring:
+  application:
+    name: sentiment
+server:
+  max-http-request-header-size: 32KB
+  shutdown: graceful
+  tomcat:
+    threads:
+      max: 24
+      min-spare: 2
+management:
+  server:
+    port: 9091
+  endpoints:
+    web:
+      exposure:
+        include: health,prometheus
+  endpoint:
+    health:
+      probes:
+        enabled: true

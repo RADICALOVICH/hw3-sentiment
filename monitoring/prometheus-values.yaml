@@ -1,0 +1,41 @@
+alertmanager:
+  enabled: false
+defaultRules:
+  create: false
+kubeApiServer:
+  enabled: false
+kubeControllerManager:
+  enabled: false
+kubeEtcd:
+  enabled: false
+kubeProxy:
+  enabled: false
+kubeScheduler:
+  enabled: false
+kubelet:
+  enabled: false
+coreDns:
+  enabled: false
+nodeExporter:
+  enabled: false
+kube-state-metrics:
+  prometheus:
+    monitor:
+      interval: 10s
+grafana:
+  defaultDashboardsEnabled: false
+  sidecar:
+    datasources:
+      uid: prometheus
+    dashboards:
+      enabled: true
+      searchNamespace: hw3-monitoring
+prometheus:
+  prometheusSpec:
+    retention: 1d
+    resources:
+      requests:
+        cpu: 100m
+        memory: 256Mi
+      limits:
+        memory: 768Mi
